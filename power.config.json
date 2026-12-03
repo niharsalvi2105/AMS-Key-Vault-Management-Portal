@@ -1,0 +1,15 @@
+{
+  "version": "1.0",
+  "appId": "094ad6fc-30dd-4b59-9c26-13ff9b9de2eb",
+  "appDisplayName": "Credential-Onboarding-Hub",
+  "region": "prod",
+  "appType": "CodeApp",
+  "environmentId": "4bd26dae-7bff-ec42-b9e3-c07544d3d14a",
+  "description": " ",
+  "buildPath": "./dist",
+  "buildEntryPoint": "index.html",
+  "localAppUrl": "http://localhost:3000",
+  "logoPath": "Default",
+  "connectionReferences": {},
+  "databaseReferences": {}
+}
