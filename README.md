@@ -1,8 +1,8 @@
-# KONE Team Key Vault Access Portal
+# EA Credential Broker — local flow prototype
 
-A small-team prototype modeled on the supplied portal screenshots. It covers Home, Request a read, Request a write, My Requests, Approvals, Manage Grants, and Activity Log for one fictional team vault and one synthetic bot from another internal team.
+This React/Vite prototype demonstrates the proposed Key Vault JIT request and approval flow with fictional users and metadata. It has no Azure, Dataverse, Power Automate, connector, or Key Vault integration. All role switching and authorization checks are local demo behavior, not a security boundary.
 
-## Run and verify
+## Run locally
 
 Requires Node.js 24 and npm.
 
@@ -14,10 +14,17 @@ npm run lint
 npm run build
 ```
 
-The Reader / Writer / Admin / Bot Owner selector is a demo role switch, not authentication. All users, bot references, secret references, grants, requests, and activity are fictional and stored in this browser only.
+## Walk through the demo
 
-## Secret-value handling
+1. Start as **Ashutosh G · Tower Developer · CF**. The seeded `KVR-1001` update is waiting in the approval pool. Submit a read request to see the normal request path.
+2. Switch to **Rohan Kunjir · Division Lead · CF**, **Sushmita Talukdar · Division Lead · SC**, or **Kirthika S · Division Lead · CNO/CO**. Open **Catalog** and use **Instant Read** on an own-division credential; it skips the approval request, records `LeadDirectRead`, and displays a synthetic placeholder for 30 seconds.
+3. Switch to **Senthilkumar S · Key Vault Admin**, **Ashwini Agadi · Team Manager**, **Gul Ansari · Solution Architect/Product Owner**, or an eligible Division Lead. In **Approvals**, the request appears only for eligible responders. The first valid decision wins; the requester cannot approve their own request.
+4. Switch back to the requester and claim an approved action within 15 minutes. Reads show only a deterministic `DEMO-ONLY` value. Update/Create collect a fictional value after approval, discard it immediately, and change only simulated version/catalog metadata.
+5. Switch to the **AME Monitor** persona. The catalog shows only credentials linked to its assigned bots across CF and SC; AME requests are read-only.
+6. As the demo Key Vault Admin, use the local **Catalog** mapping controls to change a credential's division/bot links or Taylor's monitored-bot assignments, then switch personas to see visibility change. Inspect **Policies** and **Audit log**, or reset the local demo.
 
-This version makes no Azure or bot calls. Cross-team read requests need both the selected bot owner and portal admin to approve; approval creates a 30-day demo grant. Fetch actions show only a synthetic placeholder for up to 30 seconds; it can be copied during that window but is not a real credential. Closing the reveal removes it from the UI, but cannot clear browser or operating-system clipboard history. The write form's masked input is discarded on submit; its value is never placed in app state, localStorage, requests, or activity. Do not enter real credentials.
+The overview screen summarizes the manual division/bot mapping, scoped request, four-role first-responder approval, one-time claim, 30-second display, and audit stages.
 
-The existing Power Apps Code App/Vite setup is preserved, but no cloud connection, authorization, or deployment is configured.
+## Safety and limitations
+
+Use fictional values only. See [Prototype limitations](docs/limitations.md) for what the prototype simulates and the production integration boundary. The architecture references are design inputs; this demo does not provision resources or authorize real access.

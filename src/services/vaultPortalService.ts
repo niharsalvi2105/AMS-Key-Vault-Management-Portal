@@ -1,365 +1,257 @@
-import type {
-  PortalActivity,
-  PortalRole,
-  PortalState,
-  ReadDecision,
-  ReadRequest,
-  SecretCategory,
-  SecretGrant,
-  WriteOperation,
-  WriteRequest,
-} from "../models/vaultPortal";
+import type { AccessRequest, AuditEvent, Division, Environment, Operation, Policy, PortalState, RequestStatus, Secret, User } from "../models/vaultPortal";
 
-type ActionResult = { state: PortalState; error?: string };
-export const READ_GRANT_DURATION_DAYS = 30;
+export const CLAIM_WINDOW_MS = 15 * 60 * 1000;
+export const REVEAL_WINDOW_MS = 30 * 1000;
+type Result = { state: PortalState; error?: string; request?: AccessRequest; secret?: Secret };
 
-function activity(
-  state: PortalState,
-  userId: string,
-  action: PortalActivity["action"],
-  secretId: string,
-  result: PortalActivity["result"],
-  details: string,
-  requestId?: string,
-  now = new Date(),
-): PortalActivity {
-  const sequence = state.activity.reduce((max, event) => Math.max(max, Number(event.id.match(/\d+$/)?.[0] ?? 0)), 0) + 1;
-  return {
-    id: `ACT-${String(sequence).padStart(3, "0")}`,
-    timestamp: now.toISOString(),
-    userId,
-    action,
-    secretId,
-    requestId,
-    result,
-    details,
-  };
+export function effectiveStatus(request: AccessRequest, now = new Date()): RequestStatus {
+  if (request.status === "Approved") {
+    const expiresAt = request.claimExpiresAt ? Date.parse(request.claimExpiresAt) : NaN;
+    if (!Number.isFinite(expiresAt) || now.getTime() >= expiresAt) return "Expired";
+  }
+  return request.status;
 }
 
-function withActivity(state: PortalState, event: PortalActivity): PortalState {
-  return { ...state, activity: [event, ...state.activity] };
-}
-
-function activeGrant(state: PortalState, userId: string, secretId: string, now: Date): SecretGrant | undefined {
-  return state.grants.find((grant) =>
-    grant.userId === userId
-    && grant.secretId === secretId
-    && !grant.revokedAt
-    && new Date(grant.expiresAt).getTime() > now.getTime(),
-  );
-}
-
-export function getAccessibleSecrets(state: PortalState, userId: string, now = new Date()) {
+export function matchingPolicy(state: PortalState, userId: string, scope: string, environment: Environment, operation: Operation): Policy | undefined {
   const user = state.users.find((item) => item.id === userId);
-  if (!user) return [];
-  return state.secrets.filter((secret) =>
-    user.role === "Admin" || Boolean(activeGrant(state, userId, secret.id, now)),
-  );
+  return state.policies.find((policy) => user && policy.team === user.team && policy.scope === scope
+    && policy.environments.includes(environment) && policy.operations.includes(operation));
 }
 
-export function recordDemoFetch(
-  state: PortalState,
-  userId: string,
-  secretId: string,
-  now = new Date(),
-): ActionResult {
+export function canViewSecret(state: PortalState, userId: string, secret: Secret): boolean {
   const user = state.users.find((item) => item.id === userId);
-  const secret = state.secrets.find((item) => item.id === secretId);
-  if (!user || !secret) return { state, error: "Team member or secret reference was not found." };
-  if (user.role !== "Admin" && !activeGrant(state, userId, secretId, now)) {
-    return { state, error: "An active team grant is required to fetch this reference." };
-  }
-  const grants = state.grants.map((grant) =>
-    grant.userId === userId && grant.secretId === secretId && !grant.revokedAt
-      ? { ...grant, lastFetchedAt: now.toISOString() }
-      : grant,
-  );
-  const next = { ...state, grants };
-  return {
-    state: withActivity(
-      next,
-      activity(next, userId, "Fetched", secretId, "Success", "Synthetic demo value shown for 30 seconds; no live vault value was retrieved.", undefined, now),
-    ),
-  };
+  if (!user) return false;
+  if (user.admin) return true;
+  if (user.role === "Team Manager" || user.role === "Solution Architect") return true;
+  if (user.role === "AME Monitor") return secret.botIds.some((botId) => user.monitoredBotIds?.includes(botId));
+  return (user.role === "Division Lead" || user.role === "Tower Developer") && user.division === secret.division;
 }
 
-export function createReadRequest(
-  state: PortalState,
-  userId: string,
-  botId: string,
-  justification: string,
-  now = new Date(),
-): ActionResult {
-  const user = state.users.find((item) => item.id === userId);
-  const bot = state.bots.find((item) => item.id === botId);
-  const secret = bot && state.secrets.find((item) => item.id === bot.secretId);
-  if (!user || !bot || !secret) return { state, error: "Team member, bot, or bot credential was not found." };
-  if (bot.ownerId === userId) return { state, error: "You cannot request access to your own team's bot credential." };
-  if (!justification.trim() || justification.trim().length < 50) {
-    return { state, error: "Justification must be at least 50 characters." };
-  }
-  if (activeGrant(state, userId, secret.id, now)) {
-    return { state, error: "You already have active read access to this bot credential." };
-  }
-  if (state.readRequests.some((request) =>
-    request.userId === userId && request.botId === botId && request.status === "Pending",
-  )) {
-    return { state, error: "You already have a pending read request for this bot." };
-  }
-
-  const sequence = state.readRequests.reduce((max, request) => Math.max(max, Number(request.id.match(/\d+$/)?.[0] ?? 1000)), 1000) + 1;
-  const request: ReadRequest = {
-    id: `READ-${sequence}`,
-    userId,
-    botId,
-    secretId: secret.id,
-    submittedAt: now.toISOString(),
-    justification: justification.trim(),
-    durationDays: READ_GRANT_DURATION_DAYS,
-    status: "Pending",
-  };
-  const next = { ...state, readRequests: [request, ...state.readRequests] };
-  return {
-    state: withActivity(
-      next,
-      activity(next, userId, "Read requested", secret.id, "Pending", `Read access to ${bot.name} requested for ${READ_GRANT_DURATION_DAYS} days; requires both the bot owner and portal admin.`, request.id, now),
-    ),
-  };
-}
-
-export function decideReadRequest(
-  state: PortalState,
-  requestId: string,
-  approverId: string,
-  decision: ReadDecision,
-  comment: string,
-  now = new Date(),
-): ActionResult {
-  const approver = state.users.find((item) => item.id === approverId);
-  const request = state.readRequests.find((item) => item.id === requestId);
-  if (!approver) return { state, error: "Approver was not found." };
-  if (!request) return { state, error: "Read request was not found." };
-  if (request.status !== "Pending") return { state, error: "This read request has already been resolved." };
-  if (!comment.trim()) return { state, error: "A decision comment is required." };
-  const bot = state.bots.find((item) => item.id === request.botId);
-  if (!bot) return { state, error: "The requested bot was not found." };
-
-  const isAdminApproval = approver.role === "Admin";
-  const isOwnerApproval = approver.role === "Bot Owner" && bot.ownerId === approverId;
-  if (!isAdminApproval && !isOwnerApproval) {
-    return { state, error: "Only this bot's owner or a portal admin can decide the read request." };
-  }
-  if (request.userId === approverId) return { state, error: "You cannot approve your own read request." };
-  if (isAdminApproval && request.adminDecision) return { state, error: "The portal admin has already decided this request." };
-  if (isOwnerApproval && request.ownerDecision) return { state, error: "The bot owner has already decided this request." };
-
-  const updatedRequest: ReadRequest = isAdminApproval
-    ? {
-      ...request,
-      adminDecision: decision,
-      adminDecidedBy: approverId,
-      adminDecidedAt: now.toISOString(),
-      adminDecisionComment: comment.trim(),
+function approversFor(state: PortalState, requester: User, secret: Secret): string[] {
+  const approverIds = new Set<string>();
+  if (requester.role !== "Division Lead") {
+    const linkedDivisions = new Set<Division>([
+      secret.division,
+      ...secret.botIds.flatMap((botId) => {
+        const division = state.bots.find((bot) => bot.id === botId)?.division;
+        return division ? [division] : [];
+      }),
+    ]);
+    for (const lead of state.users) {
+      if (lead.role === "Division Lead" && lead.division && linkedDivisions.has(lead.division)) approverIds.add(lead.id);
     }
-    : {
-      ...request,
-      ownerDecision: decision,
-      ownerDecidedBy: approverId,
-      ownerDecidedAt: now.toISOString(),
-      ownerDecisionComment: comment.trim(),
-    };
-  const status: ReadRequest["status"] = decision === "Denied"
-    ? "Denied"
-    : updatedRequest.ownerDecision === "Approved" && updatedRequest.adminDecision === "Approved"
-      ? "Approved"
-      : "Pending";
-  const readRequests = state.readRequests.map((item) => item.id === requestId
-    ? { ...updatedRequest, status }
-    : item,
-  );
-  const existingGrant = status === "Approved"
-    ? activeGrant(state, request.userId, request.secretId, now)
-    : undefined;
-  let grants = state.grants;
-  if (status === "Approved" && !existingGrant) {
-    const sequence = state.grants.reduce((max, grant) => Math.max(max, Number(grant.id.match(/\d+$/)?.[0] ?? 0)), 0) + 1;
-    const grant: SecretGrant = {
-      id: `GRANT-${sequence}`,
-      userId: request.userId,
-      secretId: request.secretId,
-      grantedBy: updatedRequest.adminDecidedBy ?? approverId,
-      grantedAt: now.toISOString(),
-      expiresAt: new Date(now.getTime() + request.durationDays * 86_400_000).toISOString(),
-      approvalRequestId: request.id,
-    };
-    grants = [grant, ...state.grants];
   }
-  const next = { ...state, readRequests, grants };
-  const approvalLabel = isAdminApproval ? "Portal admin" : "Bot owner";
-  const details = decision === "Denied"
-    ? `${approvalLabel} denied cross-team read access.`
-    : status === "Approved"
-      ? existingGrant
-        ? "Both approvals received; the existing active read grant was retained."
-        : "Both approvals received; a 30-day demo read grant was issued."
-      : `${approvalLabel} approved; waiting for the other required approval.`;
-  return {
-    state: withActivity(
-      next,
-      activity(next, approverId, decision === "Denied" ? "Read denied" : "Read approved", request.secretId, status === "Denied" ? "Denied" : status === "Approved" ? "Success" : "Pending", details, request.id, now),
-    ),
-  };
+  for (const id of ["kv-admin", "team-manager", "architect"]) approverIds.add(id);
+  approverIds.delete(requester.id);
+  return [...approverIds].filter((id) => state.users.some((user) => user.id === id));
 }
 
-export function createWriteRequest(
-  state: PortalState,
-  userId: string,
-  input: {
-    secretId: string;
-    operation: WriteOperation;
-    category: SecretCategory;
-    justification: string;
-    incidentReference: string;
-    valueProvided: boolean;
-  },
-  now = new Date(),
-): ActionResult {
-  const user = state.users.find((item) => item.id === userId);
-  const secret = state.secrets.find((item) => item.id === input.secretId);
-  if (!user || !secret) return { state, error: "Team member or secret reference was not found." };
-  if (user.role !== "Writer" && user.role !== "Admin") return { state, error: "Only a Writer or Admin can submit write requests." };
-  if (!input.justification.trim() || input.justification.trim().length < 50) {
-    return { state, error: "Justification must be at least 50 characters." };
-  }
-  if (!input.valueProvided) return { state, error: "Enter the value in the form before submitting." };
+function log(state: PortalState, actorId: string, request: AccessRequest | undefined, action: string, outcome: string, detail: string, now: Date, secret?: Secret): PortalState {
+  const event: AuditEvent = {
+    id: crypto.randomUUID(),
+    time: now.toISOString(),
+    actorId,
+    ...(request ? { requestId: request.id } : {}),
+    action,
+    environment: secret?.environment ?? request?.environment ?? "All",
+    secretName: secret?.name ?? request?.secretName ?? "—",
+    outcome,
+    detail,
+  };
+  return { ...state, audit: [event, ...state.audit] };
+}
 
-  const sequence = state.requests.reduce((max, request) => Math.max(max, Number(request.id.match(/\d+$/)?.[0] ?? 0)), 1000) + 1;
-  const request: WriteRequest = {
-    id: `REQ-${sequence}`,
-    userId,
-    secretId: input.secretId,
+export function submitRequest(state: PortalState, userId: string, input: {
+  operation: Operation; environment: Environment; scope: string; secretName: string; incident: string; justification: string;
+}, now = new Date()): Result {
+  const user = state.users.find((item) => item.id === userId);
+  if (!user) return { state, error: "Select a valid demo user." };
+  if (!["Division Lead", "Tower Developer", "AME Monitor"].includes(user.role)) {
+    return { state, error: "This demo persona cannot submit credential requests." };
+  }
+  if (user.role === "Division Lead" && input.operation === "Read") {
+    return { state, error: "Division Leads use Instant Read for their own division; reads do not create approval requests." };
+  }
+  if (user.role === "AME Monitor" && input.operation !== "Read") {
+    return { state, error: "AME monitoring is read-only and limited to assigned bots." };
+  }
+  const policy = matchingPolicy(state, userId, input.scope, input.environment, input.operation);
+  if (!policy) return { state, error: "The demo policy does not allow this operation in the selected scope and environment." };
+  const secretName = input.secretName.trim();
+  if (!input.incident.trim() || !input.justification.trim()) return { state, error: "An incident or change reference and a business justification are required." };
+  if (!/^[a-zA-Z0-9-]{1,127}$/.test(secretName)) return { state, error: "Secret names must contain 1–127 letters, digits or hyphens." };
+  const existing = state.secrets.find((secret) => secret.environment === input.environment && secret.name.toLowerCase() === secretName.toLowerCase());
+  if (input.operation === "Create") {
+    if (!user.division) return { state, error: "A division assignment is required to create a credential." };
+    if (!secretName.toLowerCase().startsWith(policy.prefix.toLowerCase())) return { state, error: `The secret name must start with ${policy.prefix}.` };
+    if (existing) return { state, error: "A secret with that name already exists in this environment." };
+  } else if (!existing || existing.scope !== input.scope || !canViewSecret(state, userId, existing)) {
+    return { state, error: "Select an existing credential in your authorized division or monitored-bot scope." };
+  }
+  if (user.role === "Division Lead" && (!existing && user.division !== state.secrets.find((secret) => secret.scope === input.scope)?.division
+    || existing && existing.division !== user.division)) {
+    return { state, error: "Division Leads can request writes only for credentials mapped to their own division." };
+  }
+  const division = existing?.division ?? user.division;
+  if (!division) return { state, error: "The credential must be mapped to a division before it can be requested." };
+  const sequence = state.requests.reduce((max, request) => Math.max(max, Number(request.id.match(/\d+$/)?.[0] ?? 1000)), 1000) + 1;
+  const request: AccessRequest = {
+    id: `KVR-${sequence}`,
+    requesterId: userId,
     operation: input.operation,
-    category: input.category,
+    environment: input.environment,
+    scope: input.scope,
+    secretName,
+    incident: input.incident.trim(),
+    justification: input.justification.trim(),
     submittedAt: now.toISOString(),
     status: "Pending",
-    justification: input.justification.trim(),
-    incidentReference: input.incidentReference.trim() || undefined,
-    valueProvided: true,
+    eligibleApproverIds: approversFor(state, user, existing ?? {
+      id: "new-credential",
+      name: secretName,
+      environment: input.environment,
+      scope: input.scope,
+      division,
+      botIds: [],
+      description: "New demo credential",
+      version: "pending",
+    }),
   };
   const next = { ...state, requests: [request, ...state.requests] };
   return {
-    state: withActivity(
-      next,
-      activity(next, userId, "Write requested", input.secretId, "Pending", "Write request submitted; the entered value was discarded and is not stored.", request.id, now),
-    ),
+    state: log(next, userId, request, "Request submitted", "Pending", "Synthetic request created; no secret value was collected.", now),
+    request,
   };
 }
 
-export function decideWriteRequest(
-  state: PortalState,
-  requestId: string,
-  adminId: string,
-  decision: "Approved" | "Denied",
-  comment: string,
-  now = new Date(),
-): ActionResult {
-  const admin = state.users.find((item) => item.id === adminId);
+export function decideRequest(state: PortalState, requestId: string, userId: string, decision: "Approved" | "Rejected", comment: string, now = new Date()): Result {
   const request = state.requests.find((item) => item.id === requestId);
-  if (!admin || admin.role !== "Admin") return { state, error: "Only a team admin can decide write requests." };
-  if (!request) return { state, error: "Write request was not found." };
-  if (request.status !== "Pending") return { state, error: "This request has already been resolved." };
+  if (!request || request.status !== "Pending") return { state, error: "Only pending requests can be reviewed." };
+  if (!request.eligibleApproverIds.includes(userId) || request.requesterId === userId) {
+    return { state, error: "Only an eligible, different first responder can decide this request." };
+  }
   if (!comment.trim()) return { state, error: "A decision comment is required." };
-  const status: WriteRequest["status"] = decision === "Approved" ? "Approved" : "Denied";
-  const requests: WriteRequest[] = state.requests.map((item) => item.id === requestId
-    ? { ...item, status, decidedBy: adminId, decidedAt: now.toISOString(), decisionComment: comment.trim() }
-    : item,
-  );
-  const next = { ...state, requests };
-  return {
-    state: withActivity(
-      next,
-      activity(next, adminId, decision === "Approved" ? "Write approved" : "Write denied", request.secretId, decision === "Approved" ? "Success" : "Denied", `Demo request ${decision.toLowerCase()}; no vault value was changed.`, requestId, now),
-    ),
+  if (decision === "Approved") {
+    if (!matchingPolicy(state, request.requesterId, request.scope, request.environment, request.operation)) {
+      return { state, error: "The requester is no longer authorized by the demo policy." };
+    }
+    const target = state.secrets.find((secret) => secret.environment === request.environment && secret.name.toLowerCase() === request.secretName.toLowerCase());
+    if (request.operation === "Create" ? Boolean(target) : !target || target.scope !== request.scope || !canViewSecret(state, request.requesterId, target)) {
+      return { state, error: "The credential mapping changed. Review the current catalog and ask the requester to submit again." };
+    }
+  }
+  const updated: AccessRequest = {
+    ...request,
+    status: decision,
+    approvedBy: userId,
+    decisionComment: comment.trim(),
+    decidedAt: now.toISOString(),
+    ...(decision === "Approved" ? { claimExpiresAt: new Date(now.getTime() + CLAIM_WINDOW_MS).toISOString() } : {}),
   };
+  const next = { ...state, requests: state.requests.map((item) => item.id === requestId ? updated : item) };
+  return { state: log(next, userId, updated, `Request ${decision.toLowerCase()}`, decision, "Simulated first-responder decision.", now), request: updated };
 }
 
-export function markWriteComplete(state: PortalState, requestId: string, adminId: string, now = new Date()): ActionResult {
-  const admin = state.users.find((item) => item.id === adminId);
+export function claimRequest(state: PortalState, requestId: string, userId: string, now = new Date()): Result {
   const request = state.requests.find((item) => item.id === requestId);
-  if (!admin || admin.role !== "Admin") return { state, error: "Only a team admin can mark a write complete." };
-  if (!request || request.status !== "Approved") return { state, error: "Only an approved request can be marked complete." };
-  const requests = state.requests.map((item) => item.id === requestId ? { ...item, status: "Executed" as const } : item);
-  const next = { ...state, requests };
+  if (!request) return { state, error: "Request not found." };
+  if (request.requesterId !== userId) return { state, error: "Only the requester can claim this request." };
+  const status = effectiveStatus(request, now);
+  if (status === "Expired" && request.status === "Approved") {
+    const expired: AccessRequest = { ...request, status: "Expired" };
+    const next = { ...state, requests: state.requests.map((item) => item.id === requestId ? expired : item) };
+    return { state: log(next, userId, expired, "Claim expired", "Expired", "The claim deadline is missing, invalid, or elapsed.", now), error: "The claim window has expired. Submit a new request." };
+  }
+  if (status !== "Approved") return { state, error: "Only an unexpired approved request can be claimed once." };
+  if (!request.approvedBy || request.approvedBy === request.requesterId || !request.eligibleApproverIds.includes(request.approvedBy)) {
+    return { state, error: "This request needs a decision from an eligible, different approver. Submit a new request." };
+  }
+  if (!matchingPolicy(state, userId, request.scope, request.environment, request.operation)) return { state, error: "The demo policy no longer permits this operation." };
+  const existing = state.secrets.find((secret) => secret.environment === request.environment && secret.name.toLowerCase() === request.secretName.toLowerCase());
+  if (request.operation === "Create" && existing) return { state, error: "The credential now exists. Submit a new update request." };
+  if (request.operation !== "Create" && (!existing || existing.scope !== request.scope || !canViewSecret(state, userId, existing))) {
+    return { state, error: "The credential is no longer available in the requested division or bot scope." };
+  }
+  const policy = matchingPolicy(state, userId, request.scope, request.environment, request.operation);
+  if (!policy) return { state, error: "The demo policy no longer permits this operation." };
+  if (request.operation === "Create" && !request.secretName.toLowerCase().startsWith(policy.prefix.toLowerCase())) {
+    return { state, error: "The current policy no longer allows this credential name." };
+  }
+  const version = request.operation === "Read" ? existing!.version : `demo-${crypto.randomUUID().slice(0, 8)}`;
+  const division = existing?.division ?? state.users.find((user) => user.id === userId)?.division;
+  if (!division) return { state, error: "The credential has no mapped division." };
+  const secrets = request.operation === "Create"
+    ? [...state.secrets, {
+      id: crypto.randomUUID(),
+      name: request.secretName,
+      environment: request.environment,
+      scope: request.scope,
+      division,
+      botIds: [],
+      description: "Created in local demo",
+      version,
+    }]
+    : request.operation === "Update" ? state.secrets.map((secret) => secret.id === existing!.id ? { ...secret, version } : secret) : state.secrets;
+  const updated: AccessRequest = { ...request, status: "Consumed", consumedAt: now.toISOString(), resultVersion: version };
+  const next = { ...state, secrets, requests: state.requests.map((item) => item.id === requestId ? updated : item) };
   return {
-    state: withActivity(
-      next,
-      activity(next, adminId, "Write marked complete", request.secretId, "Success", "Demo completion recorded; no secret value was written.", requestId, now),
-    ),
+    state: log(next, userId, updated, `Credential ${request.operation === "Read" ? "fetched" : request.operation === "Create" ? "created" : "updated"}`, "Succeeded", "Simulated operation; no real secret was accessed or stored.", now),
+    request: updated,
   };
 }
 
-export function createGrant(
-  state: PortalState,
-  adminId: string,
-  userId: string,
-  secretId: string,
-  durationDays = 180,
-  now = new Date(),
-): ActionResult {
-  const admin = state.users.find((item) => item.id === adminId);
+export function leadDirectRead(state: PortalState, userId: string, secretId: string, now = new Date()): Result {
   const user = state.users.find((item) => item.id === userId);
   const secret = state.secrets.find((item) => item.id === secretId);
-  if (!admin || admin.role !== "Admin") return { state, error: "Only a team admin can manage grants." };
-  if (!user || !secret) return { state, error: "Team member or secret reference was not found." };
-  if (!Number.isInteger(durationDays) || durationDays < 1 || durationDays > 365) {
-    return { state, error: "Grant duration must be between 1 and 365 days." };
-  }
-  if (activeGrant(state, userId, secretId, now)) return { state, error: "An active grant already exists for this member and secret." };
-  const sequence = state.grants.reduce((max, grant) => Math.max(max, Number(grant.id.match(/\d+$/)?.[0] ?? 0)), 0) + 1;
-  const grant: SecretGrant = {
-    id: `GRANT-${sequence}`,
-    userId,
-    secretId,
-    grantedBy: adminId,
-    grantedAt: now.toISOString(),
-    expiresAt: new Date(now.getTime() + durationDays * 86_400_000).toISOString(),
-  };
-  const next = { ...state, grants: [grant, ...state.grants] };
+  if (!user || user.role !== "Division Lead" || !user.division) return { state, error: "Instant Read is available only to a Division Lead." };
+  if (!secret || secret.division !== user.division) return { state, error: "A Division Lead can read only an active credential mapped to their own division." };
   return {
-    state: withActivity(next, activity(next, adminId, "Grant created", secretId, "Success", `Demo read grant created for ${durationDays} days.`, undefined, now)),
+    state: log(state, userId, undefined, "LeadDirectRead", "Succeeded", "Simulated own-division read; no real secret was retrieved.", now, secret),
+    secret,
   };
 }
 
-export function updateGrant(
-  state: PortalState,
-  grantId: string,
-  adminId: string,
-  action: "Renew" | "Revoke",
-  durationDays = 180,
-  now = new Date(),
-): ActionResult {
-  const admin = state.users.find((item) => item.id === adminId);
-  const grant = state.grants.find((item) => item.id === grantId);
-  if (!admin || admin.role !== "Admin") return { state, error: "Only a team admin can manage grants." };
-  if (!grant || grant.revokedAt) return { state, error: "Active grant was not found." };
-  if (action === "Renew" && (!Number.isInteger(durationDays) || durationDays < 1 || durationDays > 365)) {
-    return { state, error: "Grant duration must be between 1 and 365 days." };
-  }
-  const grants = state.grants.map((item) => item.id === grantId
-    ? action === "Renew"
-      ? { ...item, expiresAt: new Date(now.getTime() + durationDays * 86_400_000).toISOString() }
-      : { ...item, revokedAt: now.toISOString() }
-    : item,
-  );
-  const next = { ...state, grants };
-  return {
-    state: withActivity(
-      next,
-      activity(next, adminId, action === "Renew" ? "Grant renewed" : "Grant revoked", grant.secretId, "Success", action === "Renew" ? `Demo grant renewed for ${durationDays} days.` : "Demo grant revoked.", undefined, now),
-    ),
+export function setCredentialMapping(state: PortalState, userId: string, secretId: string, division: Division, botIds: string[], now = new Date()): Result {
+  if (!state.users.find((user) => user.id === userId)?.admin) return { state, error: "Only the demo Key Vault Admin can manage credential mappings." };
+  const secret = state.secrets.find((item) => item.id === secretId);
+  if (!secret) return { state, error: "Credential not found." };
+  if (botIds.some((botId) => !state.bots.some((bot) => bot.id === botId))) return { state, error: "Select only bots in the demo inventory." };
+  const scopeByDivision: Record<Division, string> = { CF: "CF-Finance", SC: "SC-Factory", CO: "CO-Operations" };
+  const updated = { ...secret, division, scope: scopeByDivision[division], botIds: [...new Set(botIds)] };
+  const next = { ...state, secrets: state.secrets.map((item) => item.id === secretId ? updated : item) };
+  const event: AuditEvent = {
+    id: crypto.randomUUID(), time: now.toISOString(), actorId: userId, action: "Credential mapping changed",
+    environment: secret.environment, secretName: secret.name, outcome: "Succeeded",
+    detail: `Mapped to ${division} / ${updated.scope}; bot dependencies: ${updated.botIds.length ? updated.botIds.join(", ") : "none"}.`,
   };
+  return { state: { ...next, audit: [event, ...state.audit] }, secret: updated };
 }
 
-export function canManagePortal(role: PortalRole): boolean {
-  return role === "Admin";
+export function setMonitoredBots(state: PortalState, userId: string, monitoredUserId: string, botIds: string[], now = new Date()): Result {
+  if (!state.users.find((user) => user.id === userId)?.admin) return { state, error: "Only the demo Key Vault Admin can manage bot assignments." };
+  const monitoredUser = state.users.find((user) => user.id === monitoredUserId);
+  if (!monitoredUser || monitoredUser.role !== "AME Monitor") return { state, error: "Assignments can only be changed for an AME Monitor persona." };
+  if (botIds.some((botId) => !state.bots.some((bot) => bot.id === botId))) return { state, error: "Select only bots in the demo inventory." };
+  const updatedUser = { ...monitoredUser, monitoredBotIds: [...new Set(botIds)] };
+  const next = { ...state, users: state.users.map((user) => user.id === monitoredUserId ? updatedUser : user) };
+  const event: AuditEvent = {
+    id: crypto.randomUUID(), time: now.toISOString(), actorId: userId, action: "AME bot assignment changed",
+    environment: "All", secretName: "—", outcome: "Succeeded",
+    detail: `Updated ${monitoredUser.name}'s monitored bot set to ${updatedUser.monitoredBotIds?.length ? updatedUser.monitoredBotIds.join(", ") : "none"}.`,
+  };
+  return { state: { ...next, audit: [event, ...state.audit] } };
+}
+
+export function setPolicyOperation(state: PortalState, userId: string, policyId: string, operation: Operation, enabled: boolean, now = new Date()): Result {
+  if (!state.users.find((user) => user.id === userId)?.admin) return { state, error: "Only the demo Key Vault Admin can manage policies." };
+  const policy = state.policies.find((item) => item.id === policyId);
+  if (!policy) return { state, error: "Policy not found." };
+  const operations = enabled ? [...new Set([...policy.operations, operation])] : policy.operations.filter((item) => item !== operation);
+  const next = { ...state, policies: state.policies.map((item) => item.id === policyId ? { ...item, operations } : item) };
+  const event: AuditEvent = {
+    id: crypto.randomUUID(), time: now.toISOString(), actorId: userId, action: "Policy changed",
+    environment: "All", secretName: "—", outcome: "Succeeded",
+    detail: `${policy.team} / ${policy.scope}: ${operation} ${enabled ? "enabled" : "disabled"} for all configured environments.`,
+  };
+  return { state: { ...next, audit: [event, ...state.audit] } };
 }

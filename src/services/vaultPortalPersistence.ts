@@ -1,64 +1,32 @@
 import { createVaultPortalDemo } from "../data/vaultPortalDemo.ts";
 import type { PortalState } from "../models/vaultPortal";
 
-const storageKey = "kone-team-key-vault-portal.demo.v1";
-
-type PersistedPortalState = Omit<PortalState, "bots" | "readRequests"> & Partial<Pick<PortalState, "bots" | "readRequests">>;
-
-function isPortalState(value: unknown): value is PersistedPortalState {
-  if (typeof value !== "object" || value === null) return false;
-  const state = value as Partial<PersistedPortalState>;
-  return typeof state.teamVault === "string"
-    && Array.isArray(state.users)
-    && Array.isArray(state.secrets)
-    && Array.isArray(state.grants)
-    && Array.isArray(state.requests)
-    && Array.isArray(state.activity)
-    && (state.bots === undefined || Array.isArray(state.bots))
-    && (state.readRequests === undefined || Array.isArray(state.readRequests));
-}
+const storageKey = "kone-jit-portal.demo.v4";
 
 export function loadVaultPortalState(): { state: PortalState; warning?: string } {
   try {
     const stored = window.localStorage.getItem(storageKey);
     if (!stored) return { state: createVaultPortalDemo() };
     const parsed: unknown = JSON.parse(stored);
-    if (typeof parsed !== "object" || parsed === null || !("version" in parsed) || parsed.version !== 1 || !("state" in parsed)) {
-      return {
-        state: createVaultPortalDemo(),
-        warning: "Saved team demo data has an unsupported format. Reset demo data to restore the fictional sample.",
-      };
+    if (typeof parsed !== "object" || parsed === null || !("version" in parsed) || parsed.version !== 4 || !("state" in parsed)
+      || typeof parsed.state !== "object" || parsed.state === null
+      || !("users" in parsed.state) || !Array.isArray(parsed.state.users)
+      || !("bots" in parsed.state) || !Array.isArray(parsed.state.bots)
+      || !("secrets" in parsed.state) || !Array.isArray(parsed.state.secrets)
+      || !("policies" in parsed.state) || !Array.isArray(parsed.state.policies)
+      || !("requests" in parsed.state) || !Array.isArray(parsed.state.requests)
+      || !("audit" in parsed.state) || !Array.isArray(parsed.state.audit)) {
+      return { state: createVaultPortalDemo(), warning: "Saved demo data has an unsupported format. Reset the demo to replace it." };
     }
-    const savedState: unknown = parsed.state;
-    if (!isPortalState(savedState)) {
-      return {
-        state: createVaultPortalDemo(),
-        warning: "Saved team demo data has an unsupported format. Reset demo data to restore the fictional sample.",
-      };
-    }
-    const defaults = createVaultPortalDemo();
-    return {
-      state: {
-        ...savedState,
-        users: [...savedState.users, ...defaults.users.filter((user) => !savedState.users.some((existing) => existing.id === user.id))],
-        secrets: [...savedState.secrets, ...defaults.secrets.filter((secret) => !savedState.secrets.some((existing) => existing.id === secret.id))],
-        bots: savedState.bots ?? defaults.bots,
-        readRequests: savedState.readRequests ?? [],
-      },
-    };
+    return { state: parsed.state as PortalState };
   } catch (error) {
-    if (error instanceof SyntaxError || error instanceof DOMException) {
-      return {
-        state: createVaultPortalDemo(),
-        warning: "Saved team demo data could not be read. Fresh fictional data is in use.",
-      };
-    }
-    throw error;
+    console.error("Could not load local demo data.", error);
+    return { state: createVaultPortalDemo(), warning: "Browser storage could not be read; fictional demo data is in use." };
   }
 }
 
 export function persistVaultPortalState(state: PortalState): void {
-  window.localStorage.setItem(storageKey, JSON.stringify({ version: 1, state }));
+  window.localStorage.setItem(storageKey, JSON.stringify({ version: 4, state }));
 }
 
 export function resetVaultPortalState(): void {

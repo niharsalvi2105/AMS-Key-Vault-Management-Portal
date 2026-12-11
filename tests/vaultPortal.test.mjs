@@ -1,175 +1,182 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createVaultPortalDemo } from "../src/data/vaultPortalDemo.ts";
+import {
+  canViewSecret,
+  claimRequest,
+  decideRequest,
+  effectiveStatus,
+  leadDirectRead,
+  setCredentialMapping,
+  setMonitoredBots,
+  setPolicyOperation,
+  submitRequest,
+  CLAIM_WINDOW_MS,
+} from "../src/services/vaultPortalService.ts";
+import { loadVaultPortalState, persistVaultPortalState, resetVaultPortalState } from "../src/services/vaultPortalPersistence.ts";
 
-const [{ createVaultPortalDemo }, portal] = await Promise.all([
-  import("../src/data/vaultPortalDemo.ts"),
-  import("../src/services/vaultPortalService.ts"),
-]);
-const persistence = await import("../src/services/vaultPortalPersistence.ts");
+const now = new Date("2026-12-01T10:00:00Z");
+const cfRead = {
+  operation: "Read",
+  environment: "Dev",
+  scope: "CF-Finance",
+  secretName: "cf-payroll-api",
+  incident: "INC-DEMO-1",
+  justification: "Investigate the fictional payroll integration alert.",
+};
+const cfUpdate = { ...cfRead, operation: "Update" };
 
-test("team users only see secret references covered by an active grant", () => {
-  const state = createVaultPortalDemo();
-  const readerSecrets = portal.getAccessibleSecrets(state, "team-reader");
-  const adminSecrets = portal.getAccessibleSecrets(state, "team-admin");
-
-  assert.deepEqual(readerSecrets.map((secret) => secret.id).sort(), ["secret-cache-connection", "secret-db-primary"]);
-  assert.equal(adminSecrets.length, state.secrets.length);
-});
-
-test("demo fetch records access metadata without placing a secret value in portal state", () => {
-  const state = createVaultPortalDemo();
-  const result = portal.recordDemoFetch(state, "team-reader", "secret-db-primary");
-
-  assert.equal(result.error, undefined);
-  assert.ok(result.state.activity[0].details.includes("no live vault value"));
-  assert.ok(result.state.grants.find((grant) => grant.id === "grant-reader-db").lastFetchedAt);
-  assert.equal(JSON.stringify(result.state).includes("secretValue"), false);
-
-  const denied = portal.recordDemoFetch(state, "team-reader", "secret-payments-api");
-  assert.match(denied.error, /active team grant/i);
-  assert.equal(denied.state, state);
-});
-
-test("cross-team read requests need bot-owner and portal-admin approval before a 30-day grant", () => {
-  const state = createVaultPortalDemo();
-  const now = new Date("2026-12-01T10:00:00.000Z");
-  const justification = "The support rotation needs to diagnose the operations bot integration during the scheduled release.";
-  const submitted = portal.createReadRequest(state, "team-reader", "bot-internal-ops", justification, now);
-
+function request(state, userId, input, approverId, at = now) {
+  const submitted = submitRequest(state, userId, input, at);
   assert.equal(submitted.error, undefined);
-  const request = submitted.state.readRequests[0];
-  assert.equal(request.status, "Pending");
-  assert.equal(request.durationDays, 30);
-  assert.equal(portal.getAccessibleSecrets(submitted.state, "team-reader", now).some((secret) => secret.id === request.secretId), false);
+  assert.ok(submitted.request);
+  const decision = decideRequest(submitted.state, submitted.request.id, approverId, "Approved", "Reviewed for the demo.", at);
+  assert.equal(decision.error, undefined);
+  return decision;
+}
 
-  const wrongOwner = portal.decideReadRequest(submitted.state, request.id, "team-owner", "Approved", "Reviewed.", now);
-  assert.match(wrongOwner.error, /bot's owner or a portal admin/i);
-
-  const adminApproved = portal.decideReadRequest(submitted.state, request.id, "team-admin", "Approved", "Admin review complete.", now);
-  assert.equal(adminApproved.state.readRequests[0].status, "Pending");
-  assert.equal(adminApproved.state.grants.some((grant) => grant.approvalRequestId === request.id), false);
-
-  const ownerApproved = portal.decideReadRequest(adminApproved.state, request.id, "team-bot-owner", "Approved", "Bot owner review complete.", now);
-  const approvedRequest = ownerApproved.state.readRequests[0];
-  const grant = ownerApproved.state.grants.find((item) => item.approvalRequestId === request.id);
-  assert.equal(approvedRequest.status, "Approved");
-  assert.equal(grant.userId, "team-reader");
-  assert.equal(new Date(grant.expiresAt).getTime() - now.getTime(), 30 * 86_400_000);
-  assert.ok(portal.getAccessibleSecrets(ownerApproved.state, "team-reader", now).some((secret) => secret.id === request.secretId));
+test("Division Lead Instant Read is own-division only, creates no request, and logs LeadDirectRead", () => {
+  const state = createVaultPortalDemo(now);
+  const ownSecret = state.secrets.find((secret) => secret.id === "cf-payroll-dev");
+  const crossDivisionSecret = state.secrets.find((secret) => secret.id === "sc-line-dev");
+  const result = leadDirectRead(state, "lead-cf", ownSecret.id, now);
+  assert.equal(result.error, undefined);
+  assert.equal(result.secret.id, ownSecret.id);
+  assert.equal(result.state.requests.length, state.requests.length);
+  assert.equal(result.state.audit[0].action, "LeadDirectRead");
+  assert.match(result.state.audit[0].detail, /no real secret/i);
+  assert.match(leadDirectRead(state, "lead-cf", crossDivisionSecret.id, now).error, /own division/i);
+  assert.match(leadDirectRead(state, "dev-cf", ownSecret.id, now).error, /Division Lead/i);
 });
 
-test("cross-team read requests reject short justifications and bot owners cannot self-request", () => {
-  const state = createVaultPortalDemo();
-  const shortReason = portal.createReadRequest(state, "team-reader", "bot-internal-ops", "Need access.");
-  assert.match(shortReason.error, /50 characters/i);
-
-  const selfRequest = portal.createReadRequest(
-    state,
-    "team-bot-owner",
-    "bot-internal-ops",
-    "The owner must not request access to the credential they own.",
-  );
-  assert.match(selfRequest.error, /own team's bot credential/i);
+test("Division Lead writes require an independent eligible approver and a single-use claim", () => {
+  const state = createVaultPortalDemo(now);
+  const submitted = submitRequest(state, "lead-cf", cfUpdate, now);
+  assert.equal(submitted.error, undefined);
+  assert.ok(!submitted.request.eligibleApproverIds.includes("lead-cf"));
+  for (const id of ["kv-admin", "team-manager", "architect"]) assert.ok(submitted.request.eligibleApproverIds.includes(id));
+  assert.match(decideRequest(submitted.state, submitted.request.id, "lead-cf", "Approved", "Self-approval", now).error, /eligible/i);
+  const approved = decideRequest(submitted.state, submitted.request.id, "team-manager", "Approved", "Approved.", now);
+  assert.equal(approved.error, undefined);
+  const claimed = claimRequest(approved.state, approved.request.id, "lead-cf", now);
+  assert.equal(claimed.request.status, "Consumed");
+  assert.match(claimRequest(claimed.state, claimed.request.id, "lead-cf", now).error, /once/i);
 });
 
-test("a denied cross-team read request never creates a grant", () => {
-  const state = createVaultPortalDemo();
-  const submitted = portal.createReadRequest(
-    state,
-    "team-reader",
-    "bot-internal-ops",
-    "The support rotation needs temporary access to validate the bot integration.",
-  );
-  const denied = portal.decideReadRequest(
-    submitted.state,
-    submitted.state.readRequests[0].id,
-    "team-bot-owner",
-    "Denied",
-    "The request does not meet the bot team's access requirements.",
-  );
-
-  assert.equal(denied.state.readRequests[0].status, "Denied");
-  assert.equal(denied.state.grants.some((grant) => grant.approvalRequestId === submitted.state.readRequests[0].id), false);
-  assert.match(portal.decideReadRequest(denied.state, submitted.state.readRequests[0].id, "team-admin", "Approved", "Admin review.").error, /already been resolved/i);
+test("Tower Developer request uses mapped division lead plus the shared approver pool", () => {
+  const state = createVaultPortalDemo(now);
+  const submitted = submitRequest(state, "dev-cf", cfRead, now);
+  assert.equal(submitted.error, undefined);
+  for (const id of ["lead-cf", "kv-admin", "team-manager", "architect"]) assert.ok(submitted.request.eligibleApproverIds.includes(id));
+  assert.ok(!submitted.request.eligibleApproverIds.includes("dev-cf"));
+  assert.match(decideRequest(submitted.state, submitted.request.id, "lead-sc", "Approved", "Wrong division.", now).error, /eligible/i);
+  const approved = decideRequest(submitted.state, submitted.request.id, "lead-cf", "Approved", "First response.", now);
+  assert.equal(approved.error, undefined);
+  assert.match(decideRequest(approved.state, submitted.request.id, "kv-admin", "Rejected", "Too late.", now).error, /pending/i);
+  const claimed = claimRequest(approved.state, approved.request.id, "dev-cf", now);
+  assert.equal(claimed.request.status, "Consumed");
+  assert.equal(claimed.request.resultVersion, "demo-v1");
+  assert.equal(JSON.stringify(claimed.state).includes("NOT-A-REAL-SECRET"), false);
 });
 
-test("saved version-one demo data gains the synthetic bot and read-request fields", () => {
-  const legacyState = createVaultPortalDemo();
-  delete legacyState.bots;
-  delete legacyState.readRequests;
-  legacyState.users = legacyState.users.filter((user) => user.id !== "team-bot-owner");
-  legacyState.secrets = legacyState.secrets.filter((secret) => secret.id !== "secret-ops-bot-token");
+test("AME visibility and requests are limited to linked monitored bots and Read", () => {
+  const state = createVaultPortalDemo(now);
+  const monitored = state.secrets.find((secret) => secret.id === "sc-line-dev");
+  const unmonitored = state.secrets.find((secret) => secret.id === "cf-payroll-dev");
+  const crossTowerMonitored = state.secrets.find((secret) => secret.id === "cf-shared-dev");
+  assert.equal(canViewSecret(state, "ame-monitor", monitored), true);
+  assert.equal(canViewSecret(state, "ame-monitor", crossTowerMonitored), true);
+  assert.equal(canViewSecret(state, "ame-monitor", unmonitored), false);
+  assert.equal(canViewSecret(state, "dev-cf", state.secrets.find((secret) => secret.id === "sc-line-dev")), false);
 
-  const previousWindow = globalThis.window;
+  const read = submitRequest(state, "ame-monitor", {
+    ...cfRead,
+    scope: "SC-Factory",
+    secretName: "sc-line-control",
+  }, now);
+  assert.equal(read.error, undefined);
+  assert.ok(read.request.eligibleApproverIds.includes("lead-sc"));
+  assert.match(submitRequest(state, "ame-monitor", cfRead, now).error, /authorized division or monitored-bot scope/i);
+  assert.match(submitRequest(state, "ame-monitor", { ...cfRead, operation: "Update" }, now).error, /read-only/i);
+});
+
+test("Key Vault Admin can demonstrate manual mappings and AME assignment without granting broad division access", () => {
+  const state = createVaultPortalDemo(now);
+  const secret = state.secrets.find((item) => item.id === "cf-payroll-dev");
+  assert.match(setCredentialMapping(state, "dev-cf", secret.id, "SC", ["bot-sc-line"], now).error, /Key Vault Admin/i);
+  const mapped = setCredentialMapping(state, "kv-admin", secret.id, "SC", ["bot-sc-line"], now);
+  assert.equal(mapped.error, undefined);
+  assert.equal(canViewSecret(mapped.state, "dev-cf", mapped.secret), false);
+  assert.equal(canViewSecret(mapped.state, "dev-sc-santosh", mapped.secret), true);
+  assert.equal(canViewSecret(mapped.state, "ame-monitor", mapped.secret), true);
+
+  const reassigned = setMonitoredBots(mapped.state, "kv-admin", "ame-monitor", ["bot-co-ops"], now);
+  assert.equal(canViewSecret(reassigned.state, "ame-monitor", mapped.secret), false);
+  assert.equal(reassigned.state.audit[0].action, "AME bot assignment changed");
+});
+
+test("claim expires at the exact 15-minute boundary and rechecks policy", () => {
+  const state = createVaultPortalDemo(now);
+  const submitted = submitRequest(state, "dev-cf", cfRead, now);
+  const approved = decideRequest(submitted.state, submitted.request.id, "lead-cf", "Approved", "Reviewed.", now);
+  assert.equal(Date.parse(approved.request.claimExpiresAt) - now.getTime(), CLAIM_WINDOW_MS);
+  const boundary = new Date(now.getTime() + CLAIM_WINDOW_MS);
+  assert.equal(effectiveStatus(approved.request, new Date(boundary.getTime() - 1)), "Approved");
+  assert.equal(effectiveStatus(approved.request, boundary), "Expired");
+  const expired = claimRequest(approved.state, approved.request.id, "dev-cf", boundary);
+  assert.match(expired.error, /expired/i);
+  assert.equal(expired.state.requests.find((item) => item.id === approved.request.id).status, "Expired");
+
+  const another = submitRequest(state, "dev-cf", cfRead, now);
+  const revoked = setPolicyOperation(another.state, "kv-admin", "cf-dev", "Read", false, now);
+  assert.match(decideRequest(revoked.state, another.request.id, "lead-cf", "Approved", "No longer allowed.", now).error, /no longer authorized/i);
+});
+
+test("Create and Update modify only demo metadata, enforce prefixes, and reject self-approval", () => {
+  const state = createVaultPortalDemo(now);
+  const createInput = { ...cfRead, operation: "Create", secretName: "cf-demo-token" };
+  assert.match(submitRequest(state, "dev-cf", { ...createInput, secretName: "other-token" }, now).error, /start with/i);
+  assert.match(submitRequest(state, "dev-cf", { ...createInput, secretName: "cf-payroll-api" }, now).error, /already exists/i);
+  const submitted = submitRequest(state, "dev-cf", createInput, now);
+  assert.equal(submitted.error, undefined);
+  assert.match(decideRequest(submitted.state, submitted.request.id, "dev-cf", "Approved", "Self-approval", now).error, /eligible/i);
+  const approved = decideRequest(submitted.state, submitted.request.id, "lead-cf", "Approved", "Approved.", now);
+  const created = claimRequest(approved.state, approved.request.id, "dev-cf", now);
+  assert.equal(created.request.status, "Consumed");
+  assert.equal(created.state.secrets.find((secret) => secret.name === "cf-demo-token").division, "CF");
+  assert.equal(JSON.stringify(created.state).includes("secretValue"), false);
+
+  const update = request(state, "dev-cf", cfUpdate, "lead-cf");
+  const written = claimRequest(update.state, update.request.id, "dev-cf", now);
+  assert.notEqual(written.request.resultVersion, "demo-v1");
+  assert.equal(written.state.secrets.find((secret) => secret.id === "cf-payroll-dev").version, written.request.resultVersion);
+});
+
+test("prototype persists the new role and bot-scoped data separately from older demos", () => {
+  const values = new Map([
+    ["kone-team-key-vault-portal.demo.v1", "legacy"],
+    ["kone-jit-portal.demo.v2", "previous"],
+    ["kone-jit-portal.demo.v3", "older-roster"],
+  ]);
+  const oldWindow = globalThis.window;
   globalThis.window = {
     localStorage: {
-      getItem: () => JSON.stringify({ version: 1, state: legacyState }),
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => values.set(key, value),
+      removeItem: (key) => values.delete(key),
     },
   };
   try {
-    const migrated = persistence.loadVaultPortalState().state;
-    assert.ok(migrated.bots.some((bot) => bot.id === "bot-internal-ops"));
-    assert.ok(migrated.users.some((user) => user.id === "team-bot-owner"));
-    assert.ok(migrated.secrets.some((secret) => secret.id === "secret-ops-bot-token"));
-    assert.deepEqual(migrated.readRequests, []);
+    const state = createVaultPortalDemo(now);
+    persistVaultPortalState(state);
+    assert.deepEqual(loadVaultPortalState().state, state);
+    assert.ok(values.has("kone-jit-portal.demo.v2"));
+    assert.ok(values.has("kone-jit-portal.demo.v3"));
+    resetVaultPortalState();
+    assert.equal(values.has("kone-jit-portal.demo.v4"), false);
+    assert.equal(loadVaultPortalState().state.requests.length, 1);
   } finally {
-    if (previousWindow === undefined) delete globalThis.window;
-    else globalThis.window = previousWindow;
+    if (oldWindow === undefined) delete globalThis.window;
+    else globalThis.window = oldWindow;
   }
-});
-
-test("write requests validate justification and only persist metadata", () => {
-  const state = createVaultPortalDemo();
-  const input = {
-    secretId: "secret-payments-api",
-    operation: "Update",
-    category: "API Key",
-    justification: "Rotate the demo API reference after a scheduled team review and validate the dependent application.",
-    incidentReference: "CHG-DEMO-2043",
-    valueProvided: true,
-  };
-  const shortReason = portal.createWriteRequest(state, "team-writer", { ...input, justification: "Too short." });
-  assert.match(shortReason.error, /50 characters/i);
-
-  const submitted = portal.createWriteRequest(state, "team-writer", input);
-  assert.equal(submitted.state.requests[0].status, "Pending");
-  assert.equal(submitted.state.requests[0].valueProvided, true);
-  assert.equal("value" in submitted.state.requests[0], false);
-  assert.ok(submitted.state.activity[0].details.includes("value was discarded"));
-});
-
-test("only admins can decide requests and approved demo writes do not change secrets", () => {
-  const state = createVaultPortalDemo();
-  const request = state.requests.find((item) => item.status === "Pending");
-  const beforeSecrets = JSON.stringify(state.secrets);
-  const deniedRole = portal.decideWriteRequest(state, request.id, "team-writer", "Approved", "Looks good.");
-  assert.match(deniedRole.error, /team admin/i);
-
-  const noComment = portal.decideWriteRequest(state, request.id, "team-admin", "Approved", "");
-  assert.match(noComment.error, /comment/i);
-
-  const approved = portal.decideWriteRequest(state, request.id, "team-admin", "Approved", "Approved for the team demo.");
-  assert.equal(approved.state.requests.find((item) => item.id === request.id).status, "Approved");
-  const completed = portal.markWriteComplete(approved.state, request.id, "team-admin");
-  assert.equal(completed.state.requests.find((item) => item.id === request.id).status, "Executed");
-  assert.equal(JSON.stringify(completed.state.secrets), beforeSecrets);
-});
-
-test("grant creation, renewal and revocation are admin-only and auditable", () => {
-  const state = createVaultPortalDemo();
-  const denied = portal.createGrant(state, "team-writer", "team-reader", "secret-gateway-cert");
-  assert.match(denied.error, /team admin/i);
-
-  const created = portal.createGrant(state, "team-admin", "team-reader", "secret-gateway-cert", 90);
-  assert.equal(created.error, undefined);
-  const grant = created.state.grants[0];
-  assert.equal(portal.createGrant(created.state, "team-admin", "team-reader", "secret-gateway-cert").error.includes("already exists"), true);
-
-  const renewed = portal.updateGrant(created.state, grant.id, "team-admin", "Renew", 180);
-  assert.equal(renewed.error, undefined);
-  assert.ok(new Date(renewed.state.grants[0].expiresAt) > new Date(grant.expiresAt));
-
-  const revoked = portal.updateGrant(renewed.state, grant.id, "team-admin", "Revoke");
-  assert.ok(revoked.state.grants.find((item) => item.id === grant.id).revokedAt);
-  assert.ok(revoked.state.activity.some((event) => event.action === "Grant revoked"));
 });

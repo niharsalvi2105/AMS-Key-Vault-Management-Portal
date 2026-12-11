@@ -1,101 +1,76 @@
-export type PortalRole = "Reader" | "Writer" | "Admin" | "Bot Owner";
-export type PortalPage = "Home" | "Request a read" | "Request a write" | "My Requests" | "Approvals" | "Manage Grants" | "Activity Log";
-export type SecretCategory = "Database" | "API Key" | "Connection String" | "Certificate" | "OAuth Client";
-export type WriteOperation = "Create" | "Update";
-export type WriteStatus = "Pending" | "Approved" | "Denied" | "Executed";
-export type ReadRequestStatus = "Pending" | "Approved" | "Denied";
-export type ReadDecision = "Approved" | "Denied";
+export type Environment = "Dev" | "QA" | "Prod";
+export type Operation = "Read" | "Update" | "Create";
+export type Division = "CF" | "SC" | "CO";
+export type UserRole = "Division Lead" | "Tower Developer" | "AME Monitor" | "Key Vault Admin" | "Team Manager" | "Solution Architect";
+export type Team =
+  | "CF Developers" | "SC Developers" | "CO Developers"
+  | "CF Division Leads" | "SC Division Leads" | "CO Division Leads"
+  | "AME Monitoring" | "Administrators";
+export type RequestStatus = "Pending" | "Approved" | "Rejected" | "Consumed" | "Expired";
 
-export type PortalUser = {
+export type User = {
   id: string;
   name: string;
-  email: string;
-  role: PortalRole;
+  team: Team;
+  role: UserRole;
+  division?: Division;
+  monitoredBotIds?: string[];
+  admin: boolean;
 };
-
-export type SecretMetadata = {
+export type Bot = { id: string; name: string; division: Division };
+export type Secret = {
   id: string;
   name: string;
-  reference: string;
-  category: SecretCategory;
-  ownerId: string;
-  expiresAt: string;
-  teamName?: string;
+  environment: Environment;
+  scope: string;
+  division: Division;
+  botIds: string[];
+  description: string;
+  version: string;
 };
-
-export type InternalBot = {
+export type Policy = {
   id: string;
-  name: string;
-  teamName: string;
-  ownerId: string;
-  secretId: string;
+  team: Team;
+  scope: string;
+  environments: Environment[];
+  operations: Operation[];
+  prefix: string;
 };
-
-export type SecretGrant = {
+export type AccessRequest = {
   id: string;
-  userId: string;
-  secretId: string;
-  grantedBy: string;
-  grantedAt: string;
-  expiresAt: string;
-  lastFetchedAt?: string;
-  revokedAt?: string;
-  approvalRequestId?: string;
-};
-
-export type ReadRequest = {
-  id: string;
-  userId: string;
-  botId: string;
-  secretId: string;
-  submittedAt: string;
+  requesterId: string;
+  operation: Operation;
+  environment: Environment;
+  scope: string;
+  secretName: string;
+  incident: string;
   justification: string;
-  durationDays: number;
-  status: ReadRequestStatus;
-  ownerDecision?: ReadDecision;
-  ownerDecidedBy?: string;
-  ownerDecidedAt?: string;
-  ownerDecisionComment?: string;
-  adminDecision?: ReadDecision;
-  adminDecidedBy?: string;
-  adminDecidedAt?: string;
-  adminDecisionComment?: string;
-};
-
-export type WriteRequest = {
-  id: string;
-  userId: string;
-  secretId: string;
-  operation: WriteOperation;
-  category: SecretCategory;
   submittedAt: string;
-  status: WriteStatus;
-  justification: string;
-  incidentReference?: string;
-  valueProvided: boolean;
-  decidedBy?: string;
-  decidedAt?: string;
+  status: RequestStatus;
+  eligibleApproverIds: string[];
+  approvedBy?: string;
   decisionComment?: string;
+  decidedAt?: string;
+  claimExpiresAt?: string;
+  consumedAt?: string;
+  resultVersion?: string;
 };
-
-export type PortalActivity = {
+export type AuditEvent = {
   id: string;
-  timestamp: string;
-  userId: string;
-  action: "Fetched" | "Read requested" | "Read approved" | "Read denied" | "Write requested" | "Write approved" | "Write denied" | "Write marked complete" | "Grant created" | "Grant renewed" | "Grant revoked";
-  secretId: string;
+  time: string;
+  actorId: string;
   requestId?: string;
-  result: "Success" | "Pending" | "Denied";
-  details: string;
+  action: string;
+  environment: Environment | "All";
+  secretName: string;
+  outcome: string;
+  detail: string;
 };
-
 export type PortalState = {
-  teamVault: string;
-  users: PortalUser[];
-  secrets: SecretMetadata[];
-  bots: InternalBot[];
-  grants: SecretGrant[];
-  readRequests: ReadRequest[];
-  requests: WriteRequest[];
-  activity: PortalActivity[];
+  users: User[];
+  bots: Bot[];
+  secrets: Secret[];
+  policies: Policy[];
+  requests: AccessRequest[];
+  audit: AuditEvent[];
 };

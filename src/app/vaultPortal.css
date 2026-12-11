@@ -12,6 +12,38 @@
   --portal-green: #16794a;
 }
 
+.jit-user-select { min-width: 250px; }
+.jit-panel { padding: 24px; }
+.jit-panel h2 { margin-top: 0; }
+.jit-panel p, .jit-footnote { color: #5c6b7b; line-height: 1.5; }
+.jit-policy-options { display: flex; flex-wrap: wrap; gap: 14px; }
+.jit-policy-options label { white-space: nowrap; }
+.jit-flow-panel h2 { margin-top: 0; }
+.jit-flow-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.jit-flow-steps > div { display: grid; align-content: start; gap: 7px; min-height: 100px; padding: 12px; border: 1px solid #dfe5ff; border-radius: 9px; background: #f8faff; }
+.jit-flow-steps b { color: var(--portal-blue-dark); font-size: 13px; }
+.jit-flow-steps span, .jit-flow-note, .jit-approver-pool { color: #5c6b7b; font-size: 13px; line-height: 1.45; }
+.jit-flow-note { margin: 14px 0 0; padding: 10px 12px; border-left: 3px solid var(--portal-blue); background: #f8faff; }
+.jit-approver-pool { margin: 10px 0 16px; }
+.jit-approver-pool strong { color: var(--portal-ink); }
+.jit-governance-panel h2 { margin-top: 0; }
+.jit-governance-panel > p { color: #5c6b7b; line-height: 1.5; }
+.jit-mapping-fieldset { display: flex; flex-wrap: wrap; gap: 12px 20px; margin: 14px 0; padding: 12px; border: 1px solid var(--portal-line); border-radius: 8px; }
+.jit-mapping-fieldset legend { padding: 0 6px; color: var(--portal-ink); font-size: 14px; font-weight: 650; }
+.jit-mapping-fieldset label { display: inline-flex; align-items: center; gap: 5px; }
+.jit-modal-form { display: grid; gap: 14px; }
+.portal-reveal-heading > div:first-child { min-width: 0; flex: 1; }
+.portal-status-rejected, .portal-status-expired { background: #fce8e7; color: #a4262c; }
+.portal-status-consumed { background: #e6f4ec; color: #107c41; }
+@media (max-width: 1000px) {
+  .jit-flow-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 680px) {
+  .jit-user-select { min-width: 0; width: 100%; }
+  .jit-flow-steps { grid-template-columns: 1fr; }
+  .jit-flow-steps > div { min-height: 0; }
+}
+
 *,
 *::before,
 *::after {
