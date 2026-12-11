@@ -12,6 +12,195 @@
   --portal-green: #16794a;
 }
 
+.entra-login-page {
+  position: relative;
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 12% 18%, rgb(19 80 246 / 9%), transparent 24%),
+    radial-gradient(circle at 88% 82%, rgb(82 196 140 / 10%), transparent 22%),
+    #f3f5f8;
+  color: var(--portal-ink);
+  font-family: "Segoe UI", Arial, sans-serif;
+}
+
+.entra-login-card {
+  width: min(440px, 100%);
+  padding: 30px;
+  border: 1px solid #dde3eb;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 12px 36px rgb(24 38 58 / 14%);
+}
+
+.entra-login-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 26px;
+  color: #536174;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.entra-login-brand img {
+  width: 48px;
+  height: 28px;
+  object-fit: contain;
+}
+
+.entra-login-icon {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  background: #edf1ff;
+  color: var(--portal-blue);
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.entra-login-card h1 {
+  margin: 0;
+  font-size: 26px;
+  line-height: 1.25;
+}
+
+.entra-login-card > p,
+.entra-reset-panel > p {
+  margin: 5px 0 18px;
+  color: var(--portal-muted);
+  font-size: 14px;
+}
+
+.entra-persona-field {
+  margin-bottom: 14px;
+}
+
+.entra-account-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding: 10px;
+  border: 1px solid #edf0f4;
+  border-radius: 8px;
+  background: #fafbfc;
+}
+
+.entra-account-preview > span {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--portal-blue);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.entra-account-preview > div {
+  display: grid;
+  gap: 2px;
+}
+
+.entra-account-preview small {
+  color: var(--portal-muted);
+}
+
+.entra-microsoft-button {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  border: 1px solid #1c4b9b;
+  border-radius: 3px;
+  background: #fff;
+  color: #1c4b9b;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.entra-microsoft-button:hover {
+  background: #f4f7fc;
+}
+
+.entra-microsoft-mark {
+  font-size: 18px;
+  color: #eb4c43;
+}
+
+.entra-reset-link,
+.entra-back-button {
+  display: block;
+  margin: 14px 0 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #1c4b9b;
+  font-size: 13px;
+}
+
+.entra-reset-panel form {
+  display: grid;
+  gap: 12px;
+}
+
+.entra-back-button {
+  margin: 0 0 16px;
+}
+
+.entra-reset-success {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid #b7dfc7;
+  border-radius: 8px;
+  background: #effaf3;
+  color: #176d42;
+  font-size: 13px;
+}
+
+.entra-reset-success .portal-button {
+  width: max-content;
+  margin-top: 6px;
+}
+
+.entra-demo-warning {
+  display: grid;
+  gap: 4px;
+  margin-top: 18px;
+  padding: 10px 12px;
+  border-left: 3px solid #f0a500;
+  background: #fff8e8;
+  color: #6d5a31;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.entra-demo-warning strong {
+  color: #9a6700;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+}
+
+.entra-login-footer {
+  position: absolute;
+  right: 20px;
+  bottom: 14px;
+  display: flex;
+  gap: 14px;
+  color: #69778b;
+  font-size: 12px;
+}
+
 .jit-user-select { min-width: 250px; }
 .jit-panel { padding: 24px; }
 .jit-panel h2 { margin-top: 0; }

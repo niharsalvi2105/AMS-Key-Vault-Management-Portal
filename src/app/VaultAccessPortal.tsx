@@ -14,12 +14,17 @@ const pageIcons: Record<Page, string> = { Overview: "⌂", "New request": "+", "
 const date = (value: string) => new Date(value).toLocaleString();
 const person = (state: PortalState, id?: string) => state.users.find((user) => user.id === id)?.name ?? "Unknown";
 const syntheticValue = (target: Pick<Secret, "environment" | "name">) => `DEMO-ONLY:${target.environment}:${target.name}:NOT-A-REAL-SECRET`;
-const approverRoles: UserRole[] = ["Division Lead", "Key Vault Admin", "Team Manager", "Solution Architect"];
+const approverRoles: UserRole[] = ["Division Lead", "Key Vault Admin", "Team Manager", "Product Owner", "Solution Architect"];
 
 export default function VaultAccessPortal() {
   const [initial] = useState(loadVaultPortalState);
   const [state, setState] = useState(initial.state);
   const [warning, setWarning] = useState(initial.warning ?? "");
+  const [signedIn, setSignedIn] = useState(false);
+  const [loginPersonaId, setLoginPersonaId] = useState("dev-cf");
+  const [passwordResetMode, setPasswordResetMode] = useState(false);
+  const [resetEmail, setResetEmail] = useState("");
+  const [resetSubmitted, setResetSubmitted] = useState(false);
   const [userId, setUserId] = useState("dev-cf");
   const [mappingSecretId, setMappingSecretId] = useState("cf-payroll-dev");
   const [page, setPage] = useState<Page>("Overview");
@@ -46,7 +51,7 @@ export default function VaultAccessPortal() {
   const currentTime = new Date(now);
   const requestOperations: Operation[] = user.role === "Division Lead"
     ? ["Update", "Create"]
-    : user.role === "AME Monitor" ? ["Read"] : user.role === "Tower Developer" ? operations : [];
+    : user.role === "AME Monitor" ? ["Read"] : user.role === "Tower Developer" || user.role === "Lead Developer" ? operations : [];
   const selectedOperation = requestOperations.includes(operation) ? operation : requestOperations[0] ?? "Read";
   const availablePolicies = state.policies.filter((policy) => policy.team === user.team && policy.environments.includes(environment) && policy.operations.includes(selectedOperation));
   const availableScopes = [...new Set(availablePolicies.map((policy) => policy.scope))];
@@ -188,6 +193,50 @@ export default function VaultAccessPortal() {
     && `${event.action} ${event.secretName} ${event.outcome} ${event.detail} ${event.requestId ?? ""}`.toLowerCase().includes(auditSearch.toLowerCase()));
   const revealSeconds = reveal ? Math.max(0, Math.ceil((reveal.expiresAt - now) / 1000)) : 0;
 
+  if (!signedIn) {
+    const loginPersona = state.users.find((item) => item.id === loginPersonaId) ?? state.users[0];
+    return <div className="entra-login-page">
+      <div className="entra-login-card">
+        <div className="entra-login-brand">
+          <img src="/kone-logo.jpg" alt="KONE" />
+          <span>Enterprise Automation</span>
+        </div>
+        {passwordResetMode ? <div className="entra-reset-panel">
+          <button type="button" className="entra-back-button" onClick={() => { setPasswordResetMode(false); setResetSubmitted(false); }}>← Back</button>
+          <div className="entra-login-icon" aria-hidden="true">↻</div>
+          <h1>Reset demo password</h1>
+          <p>This prototype does not send email or reset an account. It demonstrates the Microsoft Entra reset experience.</p>
+          {resetSubmitted ? <div className="entra-reset-success" role="status">
+            <strong>Demo reset request recorded</strong>
+            <span>{resetEmail || "No email entered"} · No real account was changed.</span>
+            <button type="button" className="portal-button portal-button-primary" onClick={() => { setPasswordResetMode(false); setResetSubmitted(false); setResetEmail(""); }}>Return to sign-in</button>
+          </div> : <form onSubmit={(event) => { event.preventDefault(); setResetSubmitted(true); }}>
+            <label className="portal-field"><span>Microsoft work or demo email</span><input type="email" value={resetEmail} onChange={(event) => setResetEmail(event.target.value)} placeholder="name@company.test" required /></label>
+            <button type="submit" className="entra-microsoft-button">Submit demo reset request</button>
+          </form>}
+        </div> : <>
+          <div className="entra-login-icon" aria-hidden="true">K</div>
+          <h1>Sign in</h1>
+          <p>Key Vault JIT Access Portal</p>
+          <label className="portal-field entra-persona-field"><span>Demo Microsoft account</span><select value={loginPersonaId} onChange={(event) => setLoginPersonaId(event.target.value)}>
+            {state.users.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.email ?? "demo.account@kone.com"} · {item.role}{item.division ? ` · ${item.division}` : ""}</option>)}
+          </select></label>
+          <div className="entra-account-preview">
+            <span>{loginPersona.name.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase()}</span>
+            <div><strong>{loginPersona.name}</strong><small>{loginPersona.email ?? "demo.account@kone.com"} · {loginPersona.role}{loginPersona.division ? ` · ${loginPersona.division}` : ""}</small></div>
+          </div>
+          <button type="button" className="entra-microsoft-button" onClick={() => { setUserId(loginPersonaId); setSignedIn(true); setPage("Overview"); setNotice("Simulated Microsoft Entra sign-in complete."); }}>
+            <span className="entra-microsoft-mark" aria-hidden="true">▦</span>
+            Sign in with Microsoft
+          </button>
+          <button type="button" className="entra-reset-link" onClick={() => setPasswordResetMode(true)}>Forgot demo password?</button>
+        </>}
+        <div className="entra-demo-warning"><strong>DEMO ONLY</strong><span>No real Microsoft sign-in, password, tenant, or credential is used.</span></div>
+      </div>
+      <div className="entra-login-footer"><span>Privacy & cookies</span><span>Terms</span><span>· · ·</span></div>
+    </div>;
+  }
+
   return <div className="portal-shell">
     <aside className="portal-sidebar">
       <div className="portal-brand"><img src="/kone-logo.jpg" alt="KONE" /><div><strong>Key Vault Access Portal</strong><small>JIT access prototype</small></div></div>
@@ -205,9 +254,11 @@ export default function VaultAccessPortal() {
       <header className="portal-topbar">
         <div className="portal-heading"><strong>Key Vault Access Portal</strong><small>Just-in-time access</small></div>
         <div className="portal-topbar-spacer" />
-        <label className="portal-field jit-user-select"><span>Demo persona (not authentication)</span><select value={user.id} onChange={(event) => {
-          setUserId(event.target.value); setPage("Overview"); setReveal(undefined); setWriteRequest(undefined); setWriteValue(""); setConfirmation(""); setNotice("");
-        }}>{state.users.map((item) => <option value={item.id} key={item.id}>{item.name} · {item.role}{item.division ? ` · ${item.division}` : ""}</option>)}</select></label>
+        <label className="portal-field jit-user-select"><span>Switch demo account</span><select value={user.id} onChange={(event) => {
+          setUserId(event.target.value); setLoginPersonaId(event.target.value); setPage("Overview"); setReveal(undefined); setWriteRequest(undefined); setWriteValue(""); setConfirmation(""); setNotice("");
+        }}>{state.users.map((item) => <option value={item.id} key={item.id}>{item.name} · {item.email ?? "demo.account@kone.com"} · {item.role}{item.division ? ` · ${item.division}` : ""}</option>)}</select></label>
+        <button type="button" className="portal-button" onClick={reset}>Reset demo</button>
+        <button type="button" className="portal-button portal-button-danger" onClick={() => { setSignedIn(false); setReveal(undefined); setWriteRequest(undefined); setWriteValue(""); setConfirmation(""); setNotice(""); setPasswordResetMode(false); setResetSubmitted(false); }}>Sign out</button>
       </header>
       <main className="portal-main">
         <div className="portal-demo-notice"><strong>LOCAL PROTOTYPE</strong><span>Fictional data only · role switching is not authentication · never enter real secrets</span></div>
@@ -234,7 +285,7 @@ export default function VaultAccessPortal() {
           <div className="portal-panel jit-flow-panel">
             <h2>How the documented flow is represented</h2>
             <div className="jit-flow-steps">
-              <div><b>0 · Map</b><span>Admins assign credentials to CF, SC, or CO and link bots.</span></div>
+              <div><b>0 · Map</b><span>Admins assign credentials to CF, SC, or CNO and link bots.</span></div>
               <div><b>1 · Request</b><span>Developer or AME submits an allowed action with ticket and reason.</span></div>
               <div><b>2 · Approve</b><span>Four-role pool; requester excluded; first eligible response wins.</span></div>
               <div><b>3 · Execute</b><span>Demo simulates a single claim within the 15-minute window.</span></div>
@@ -313,7 +364,7 @@ export default function VaultAccessPortal() {
               {state.secrets.map((secret) => <option value={secret.id} key={secret.id}>{secret.name} · {secret.environment} · {secret.division}</option>)}
             </select></label>
             <label className="portal-field"><span>Mapped division</span><select value={mappingSecret.division} onChange={(event) => apply(setCredentialMapping(state, user.id, mappingSecret.id, event.target.value as Division, mappingSecret.botIds), "Credential division mapping updated.")}>
-              {(["CF", "SC", "CO"] as Division[]).map((division) => <option key={division}>{division}</option>)}
+              {(["CF", "SC", "CNO"] as Division[]).map((division) => <option key={division}>{division}</option>)}
             </select></label>
             <fieldset className="jit-mapping-fieldset"><legend>Credential bot dependencies</legend>{state.bots.map((bot) =>
               <label key={bot.id}><input type="checkbox" checked={mappingSecret.botIds.includes(bot.id)} onChange={(event) => {
@@ -350,7 +401,6 @@ export default function VaultAccessPortal() {
             {visibleAudit.map((event) => <tr key={event.id}><td>{date(event.time)}<small>{person(state, event.actorId)}</small></td><td><strong>{event.action}</strong><small>{event.requestId} {event.detail}</small></td><td>{event.secretName}<small>{event.environment}</small></td><td>{event.outcome}</td></tr>)}
           </tbody></table>{visibleAudit.length === 0 && <Empty text="No events match these filters." />}</div>
         </section>}
-        {admin && <button className="portal-reset" type="button" onClick={reset}>Reset demo</button>}
       </main>
     </div>
 

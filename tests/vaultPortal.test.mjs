@@ -54,7 +54,7 @@ test("Division Lead writes require an independent eligible approver and a single
   const submitted = submitRequest(state, "lead-cf", cfUpdate, now);
   assert.equal(submitted.error, undefined);
   assert.ok(!submitted.request.eligibleApproverIds.includes("lead-cf"));
-  for (const id of ["kv-admin", "team-manager", "architect"]) assert.ok(submitted.request.eligibleApproverIds.includes(id));
+  for (const id of ["kv-admin", "team-manager", "product-owner"]) assert.ok(submitted.request.eligibleApproverIds.includes(id));
   assert.match(decideRequest(submitted.state, submitted.request.id, "lead-cf", "Approved", "Self-approval", now).error, /eligible/i);
   const approved = decideRequest(submitted.state, submitted.request.id, "team-manager", "Approved", "Approved.", now);
   assert.equal(approved.error, undefined);
@@ -67,7 +67,7 @@ test("Tower Developer request uses mapped division lead plus the shared approver
   const state = createVaultPortalDemo(now);
   const submitted = submitRequest(state, "dev-cf", cfRead, now);
   assert.equal(submitted.error, undefined);
-  for (const id of ["lead-cf", "kv-admin", "team-manager", "architect"]) assert.ok(submitted.request.eligibleApproverIds.includes(id));
+  for (const id of ["lead-cf", "kv-admin", "team-manager", "product-owner"]) assert.ok(submitted.request.eligibleApproverIds.includes(id));
   assert.ok(!submitted.request.eligibleApproverIds.includes("dev-cf"));
   assert.match(decideRequest(submitted.state, submitted.request.id, "lead-sc", "Approved", "Wrong division.", now).error, /eligible/i);
   const approved = decideRequest(submitted.state, submitted.request.id, "lead-cf", "Approved", "First response.", now);
@@ -110,7 +110,7 @@ test("Key Vault Admin can demonstrate manual mappings and AME assignment without
   assert.equal(canViewSecret(mapped.state, "dev-sc-santosh", mapped.secret), true);
   assert.equal(canViewSecret(mapped.state, "ame-monitor", mapped.secret), true);
 
-  const reassigned = setMonitoredBots(mapped.state, "kv-admin", "ame-monitor", ["bot-co-ops"], now);
+  const reassigned = setMonitoredBots(mapped.state, "kv-admin", "ame-monitor", ["bot-cno-ops"], now);
   assert.equal(canViewSecret(reassigned.state, "ame-monitor", mapped.secret), false);
   assert.equal(reassigned.state.audit[0].action, "AME bot assignment changed");
 });
@@ -157,6 +157,7 @@ test("prototype persists the new role and bot-scoped data separately from older 
     ["kone-team-key-vault-portal.demo.v1", "legacy"],
     ["kone-jit-portal.demo.v2", "previous"],
     ["kone-jit-portal.demo.v3", "older-roster"],
+    ["kone-jit-portal.demo.v4", "team-roster"],
   ]);
   const oldWindow = globalThis.window;
   globalThis.window = {
@@ -172,8 +173,9 @@ test("prototype persists the new role and bot-scoped data separately from older 
     assert.deepEqual(loadVaultPortalState().state, state);
     assert.ok(values.has("kone-jit-portal.demo.v2"));
     assert.ok(values.has("kone-jit-portal.demo.v3"));
+    assert.ok(values.has("kone-jit-portal.demo.v4"));
     resetVaultPortalState();
-    assert.equal(values.has("kone-jit-portal.demo.v4"), false);
+    assert.equal(values.has("kone-jit-portal.demo.v5"), false);
     assert.equal(loadVaultPortalState().state.requests.length, 1);
   } finally {
     if (oldWindow === undefined) delete globalThis.window;

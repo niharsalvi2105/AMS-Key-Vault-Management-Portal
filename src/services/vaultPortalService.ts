@@ -22,9 +22,9 @@ export function canViewSecret(state: PortalState, userId: string, secret: Secret
   const user = state.users.find((item) => item.id === userId);
   if (!user) return false;
   if (user.admin) return true;
-  if (user.role === "Team Manager" || user.role === "Solution Architect") return true;
+  if (user.role === "Team Manager" || user.role === "Solution Architect" || user.role === "Product Owner") return true;
   if (user.role === "AME Monitor") return secret.botIds.some((botId) => user.monitoredBotIds?.includes(botId));
-  return (user.role === "Division Lead" || user.role === "Tower Developer") && user.division === secret.division;
+  return (user.role === "Division Lead" || user.role === "Tower Developer" || user.role === "Lead Developer") && user.division === secret.division;
 }
 
 function approversFor(state: PortalState, requester: User, secret: Secret): string[] {
@@ -41,7 +41,7 @@ function approversFor(state: PortalState, requester: User, secret: Secret): stri
       if (lead.role === "Division Lead" && lead.division && linkedDivisions.has(lead.division)) approverIds.add(lead.id);
     }
   }
-  for (const id of ["kv-admin", "team-manager", "architect"]) approverIds.add(id);
+  for (const id of ["kv-admin", "team-manager", "product-owner"]) approverIds.add(id);
   approverIds.delete(requester.id);
   return [...approverIds].filter((id) => state.users.some((user) => user.id === id));
 }
@@ -66,7 +66,7 @@ export function submitRequest(state: PortalState, userId: string, input: {
 }, now = new Date()): Result {
   const user = state.users.find((item) => item.id === userId);
   if (!user) return { state, error: "Select a valid demo user." };
-  if (!["Division Lead", "Tower Developer", "AME Monitor"].includes(user.role)) {
+  if (!["Division Lead", "Tower Developer", "Lead Developer", "AME Monitor"].includes(user.role)) {
     return { state, error: "This demo persona cannot submit credential requests." };
   }
   if (user.role === "Division Lead" && input.operation === "Read") {
@@ -216,7 +216,7 @@ export function setCredentialMapping(state: PortalState, userId: string, secretI
   const secret = state.secrets.find((item) => item.id === secretId);
   if (!secret) return { state, error: "Credential not found." };
   if (botIds.some((botId) => !state.bots.some((bot) => bot.id === botId))) return { state, error: "Select only bots in the demo inventory." };
-  const scopeByDivision: Record<Division, string> = { CF: "CF-Finance", SC: "SC-Factory", CO: "CO-Operations" };
+  const scopeByDivision: Record<Division, string> = { CF: "CF-Finance", SC: "SC-Factory", CNO: "CNO-Operations" };
   const updated = { ...secret, division, scope: scopeByDivision[division], botIds: [...new Set(botIds)] };
   const next = { ...state, secrets: state.secrets.map((item) => item.id === secretId ? updated : item) };
   const event: AuditEvent = {

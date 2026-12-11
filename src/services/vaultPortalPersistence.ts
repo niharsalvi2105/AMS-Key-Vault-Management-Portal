@@ -1,14 +1,14 @@
 import { createVaultPortalDemo } from "../data/vaultPortalDemo.ts";
 import type { PortalState } from "../models/vaultPortal";
 
-const storageKey = "kone-jit-portal.demo.v4";
+const storageKey = "kone-jit-portal.demo.v5";
 
 export function loadVaultPortalState(): { state: PortalState; warning?: string } {
   try {
     const stored = window.localStorage.getItem(storageKey);
     if (!stored) return { state: createVaultPortalDemo() };
     const parsed: unknown = JSON.parse(stored);
-    if (typeof parsed !== "object" || parsed === null || !("version" in parsed) || parsed.version !== 4 || !("state" in parsed)
+    if (typeof parsed !== "object" || parsed === null || !("version" in parsed) || parsed.version !== 5 || !("state" in parsed)
       || typeof parsed.state !== "object" || parsed.state === null
       || !("users" in parsed.state) || !Array.isArray(parsed.state.users)
       || !("bots" in parsed.state) || !Array.isArray(parsed.state.bots)
@@ -26,7 +26,7 @@ export function loadVaultPortalState(): { state: PortalState; warning?: string }
 }
 
 export function persistVaultPortalState(state: PortalState): void {
-  window.localStorage.setItem(storageKey, JSON.stringify({ version: 4, state }));
+  window.localStorage.setItem(storageKey, JSON.stringify({ version: 5, state }));
 }
 
 export function resetVaultPortalState(): void {

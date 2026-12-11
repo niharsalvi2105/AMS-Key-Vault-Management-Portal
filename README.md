@@ -16,9 +16,10 @@ npm run build
 
 ## Walk through the demo
 
-1. Start as **Ashutosh G · Tower Developer · CF**. The seeded `KVR-1001` update is waiting in the approval pool. Submit a read request to see the normal request path.
-2. Switch to **Rohan Kunjir · Division Lead · CF**, **Sushmita Talukdar · Division Lead · SC**, or **Kirthika S · Division Lead · CNO/CO**. Open **Catalog** and use **Instant Read** on an own-division credential; it skips the approval request, records `LeadDirectRead`, and displays a synthetic placeholder for 30 seconds.
-3. Switch to **Senthilkumar S · Key Vault Admin**, **Ashwini Agadi · Team Manager**, **Gul Ansari · Solution Architect/Product Owner**, or an eligible Division Lead. In **Approvals**, the request appears only for eligible responders. The first valid decision wins; the requester cannot approve their own request.
+1. Start on the Microsoft-style sign-in screen. Choose **Ashutosh Gawade (`ashutosh.gawade@kone.com`) · Tower Developer · CF** and select **Sign-in with Microsoft**. The demo uses the Nihar AME account as `niharjanardan.salvi@kone.com` and Ashwini as `ashwini.agadiramachandra@kone.com`. This is a fictional Entra sign-in experience; no password or tenant is accepted.
+2. The seeded `KVR-1001` update is waiting in the approval pool. Submit a read request to see the normal request path.
+3. Switch to **Rohan Kunjir · Division Lead · CF**, **Sushmita Talukdar · Division Lead · SC**, or **Kirthika S · Division Lead · CNO**. Open **Catalog** and use **Instant Read** on an own-division credential; it skips the approval request, records `LeadDirectRead`, and displays a synthetic placeholder for 30 seconds.
+4. Switch to **Senthilkumar S · Key Vault Admin**, **Ashwini Agadi · Team Manager**, **Gul Ansari · Product Owner**, or an eligible Division Lead. In **Approvals**, the request appears only for eligible responders. The first valid decision wins; the requester cannot approve their own request.
 4. Switch back to the requester and claim an approved action within 15 minutes. Reads show only a deterministic `DEMO-ONLY` value. Update/Create collect a fictional value after approval, discard it immediately, and change only simulated version/catalog metadata.
 5. Switch to the **AME Monitor** persona. The catalog shows only credentials linked to its assigned bots across CF and SC; AME requests are read-only.
 6. As the demo Key Vault Admin, use the local **Catalog** mapping controls to change a credential's division/bot links or Taylor's monitored-bot assignments, then switch personas to see visibility change. Inspect **Policies** and **Audit log**, or reset the local demo.
